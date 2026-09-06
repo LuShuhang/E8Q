@@ -1,0 +1,17 @@
+/build/
+/cmake-build-*/
+/local_tests/
+/data/
+/results/
+/benchmarks/
+/*.index
+/*.csv
+/*.pdf
+/*.fvecs
+/*.ivecs
+/*.bvecs
+*.o
+*.a
+*.so
+*.pyc
+__pycache__/
