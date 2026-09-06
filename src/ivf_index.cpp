@@ -6,6 +6,13 @@
 
 #include <e8q/ivf_index.hpp>
 
+#include "core/math.hpp"
+#include "core/bit_packing.hpp"
+#include "core/ivf_trainer.hpp"
+#include "core/serialization.hpp"
+#include "quantization/e8_codebook.hpp"
+#include "search/simd_lut.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -24,297 +31,43 @@
 #include <omp.h>
 #endif
 
-#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
-#include <immintrin.h>
-#define E8Q_X86_SIMD 1
-#endif
-
-#if defined(__GNUC__) || defined(__clang__)
-#define E8Q_TARGET_AVX2 __attribute__((target("avx2")))
-#define E8Q_TARGET_AVX512_VBMI __attribute__((target("avx512f,avx512bw,avx512vbmi")))
-#else
-#define E8Q_TARGET_AVX2
-#define E8Q_TARGET_AVX512_VBMI
-#endif
 
 namespace e8q {
 namespace {
 
-constexpr std::size_t kBlockDim = 8;
-constexpr float kInvSqrt2 = 0.70710678118654752440F;
+using detail::dot;
+using detail::DiskHeader;
+using detail::kBlockDim;
+using detail::kCfsSupports;
+using detail::kDiskMagic;
+using detail::kDiskVersion;
+using detail::kInvSqrt2;
+using detail::l2_sqr;
+using detail::make_cfs_roots;
+using detail::make_e8_240_roots;
+using detail::norm_sqr;
+using detail::pair_id;
+using detail::popcount4;
+using detail::popcount8;
+using detail::round_up_power_of_two;
+using detail::Root;
+using detail::read_bits;
+using detail::read_vector;
+using detail::write_bits;
+using detail::write_vector;
+#if defined(E8Q_HAS_TARGETED_X86_SIMD)
+using detail::avx2_lookup_4bit;
+using detail::avx512_lookup_split64;
+using detail::has_avx2;
+using detail::has_avx512_vbmi;
+#endif
+
 constexpr float kErrorConstant = 1.9F;
-constexpr std::uint32_t kDiskVersion = 1;
-constexpr char kDiskMagic[8] = {'E', '8', 'Q', 'I', 'V', 'F', '\0', '\0'};
-
-struct Root {
-    std::array<float, kBlockDim> value{};
-    std::uint8_t support = 0;
-    std::uint8_t signs = 0;
-};
-
 struct Factor {
     float add = 0.0F;
     float rescale = 0.0F;
     float error = 0.0F;
 };
-
-struct DiskHeader {
-    char magic[8];
-    std::uint32_t version;
-    std::uint64_t dimension;
-    std::uint64_t padded_dimension;
-    std::uint64_t num_clusters;
-    std::uint64_t num_vectors;
-    std::uint64_t code_stride;
-    std::uint8_t bits_per_8d;
-    std::uint8_t fastscan;
-    std::uint8_t reserved[6];
-};
-
-[[nodiscard]] std::size_t round_up_power_of_two(std::size_t value) {
-    std::size_t out = 8;
-    while (out < value) {
-        out <<= 1U;
-    }
-    return out;
-}
-
-[[nodiscard]] std::size_t popcount4(std::uint8_t value) {
-    value &= 0x0FU;
-    std::size_t out = 0;
-    while (value != 0U) {
-        value &= static_cast<std::uint8_t>(value - 1U);
-        ++out;
-    }
-    return out;
-}
-
-[[nodiscard]] std::size_t popcount8(std::uint8_t value) {
-    std::size_t out = 0;
-    while (value != 0U) {
-        value &= static_cast<std::uint8_t>(value - 1U);
-        ++out;
-    }
-    return out;
-}
-
-[[nodiscard]] float dot(const float* lhs, const float* rhs, std::size_t dimension) {
-    float sum = 0.0F;
-    for (std::size_t i = 0; i < dimension; ++i) {
-        sum += lhs[i] * rhs[i];
-    }
-    return sum;
-}
-
-[[nodiscard]] float l2_sqr(const float* lhs, const float* rhs, std::size_t dimension) {
-    float sum = 0.0F;
-    for (std::size_t i = 0; i < dimension; ++i) {
-        const float diff = lhs[i] - rhs[i];
-        sum += diff * diff;
-    }
-    return sum;
-}
-
-[[nodiscard]] float norm_sqr(const float* vector, std::size_t dimension) {
-    return dot(vector, vector, dimension);
-}
-
-[[nodiscard]] std::size_t pair_id(std::size_t first, std::size_t second) {
-    std::size_t out = 0;
-    for (std::size_t i = 0; i < first; ++i) {
-        out += kBlockDim - i - 1;
-    }
-    return out + second - first - 1;
-}
-
-[[nodiscard]] Root cfs_root(std::uint8_t support, std::uint8_t signs);
-
-// The 16 supports are the report's C_FS support set, arranged in complementary pairs.
-constexpr std::uint8_t kCfsSupports[16][4] = {
-    {0, 1, 2, 4}, {3, 5, 6, 7}, {0, 1, 3, 7}, {2, 4, 5, 6},
-    {0, 1, 5, 6}, {2, 3, 4, 7}, {0, 2, 3, 5}, {1, 4, 6, 7},
-    {0, 2, 6, 7}, {1, 3, 4, 5}, {0, 3, 4, 6}, {1, 2, 5, 7},
-    {0, 4, 5, 7}, {1, 2, 3, 6}, {0, 1, 2, 3}, {4, 5, 6, 7},
-};
-
-[[nodiscard]] Root cfs_root(std::uint8_t support, std::uint8_t signs) {
-    Root root;
-    root.support = support;
-    root.signs = signs;
-    for (std::size_t t = 0; t < 4; ++t) {
-        // The report encodes positive signs as one and negative signs as zero.
-        root.value[kCfsSupports[support][t]] = ((signs >> t) & 1U) != 0U ? kInvSqrt2 : -kInvSqrt2;
-    }
-    return root;
-}
-
-[[nodiscard]] std::vector<Root> make_basic_roots(std::array<std::uint8_t, 256>& b_map) {
-    std::vector<Root> roots(240);
-    b_map.fill(0xffU);
-    for (std::size_t first = 0; first < kBlockDim; ++first) {
-        for (std::size_t second = first + 1; second < kBlockDim; ++second) {
-            for (std::uint8_t positive_first = 0; positive_first < 2; ++positive_first) {
-                for (std::uint8_t positive_second = 0; positive_second < 2; ++positive_second) {
-                    const std::uint8_t sign_index = static_cast<std::uint8_t>(
-                        (positive_first != 0U ? 2U : 0U) | (positive_second != 0U ? 1U : 0U)
-                    );
-                    const std::size_t id = pair_id(first, second) * 4U + sign_index;
-                    roots[id].value[first] = positive_first != 0U ? 1.0F : -1.0F;
-                    roots[id].value[second] = positive_second != 0U ? 1.0F : -1.0F;
-                }
-            }
-        }
-    }
-
-    std::size_t id = 112;
-    for (std::uint16_t mask = 0; mask < 256; ++mask) {
-        const auto sign_mask = static_cast<std::uint8_t>(mask);
-        if ((popcount8(sign_mask) & 1U) != 0U) {
-            continue;
-        }
-        for (std::size_t dim = 0; dim < kBlockDim; ++dim) {
-            roots[id].value[dim] = ((sign_mask >> dim) & 1U) != 0U ? -0.5F : 0.5F;
-        }
-        b_map[sign_mask] = static_cast<std::uint8_t>(id);
-        ++id;
-    }
-    return roots;
-}
-
-[[nodiscard]] std::vector<Root> make_cfs_roots(std::uint8_t bits_per_8d) {
-    if (bits_per_8d == 8U) {
-        std::vector<Root> roots(256);
-        for (std::size_t support = 0; support < 16; ++support) {
-            for (std::size_t signs = 0; signs < 16; ++signs) {
-                roots[(support << 4U) | signs] =
-                    cfs_root(static_cast<std::uint8_t>(support), static_cast<std::uint8_t>(signs));
-            }
-        }
-        return roots;
-    }
-
-    const std::size_t retained_blocks = static_cast<std::size_t>(1) << (bits_per_8d - 4U);
-    std::vector<Root> roots;
-    roots.reserve(retained_blocks * 16U);
-    for (std::size_t block = 0; block < retained_blocks; ++block) {
-        const std::uint8_t pair = static_cast<std::uint8_t>(block / 2U);
-        const std::size_t parity = block & 1U;
-        for (std::uint8_t side = 0; side < 2; ++side) {
-            const std::uint8_t support = static_cast<std::uint8_t>(2U * pair + side);
-            for (std::uint8_t signs = 0; signs < 16; ++signs) {
-                if ((popcount4(signs) & 1U) == parity) {
-                    roots.push_back(cfs_root(support, signs));
-                }
-            }
-        }
-    }
-    return roots;
-}
-
-inline void write_bits(std::uint8_t* output, std::size_t bit_offset, std::uint8_t bits, std::uint8_t value) {
-    for (std::uint8_t bit = 0; bit < bits; ++bit) {
-        const std::size_t absolute = bit_offset + bit;
-        const std::uint8_t mask = static_cast<std::uint8_t>(1U << (absolute & 7U));
-        auto& byte = output[absolute >> 3U];
-        if (((value >> bit) & 1U) != 0U) {
-            byte = static_cast<std::uint8_t>(byte | mask);
-        } else {
-            byte = static_cast<std::uint8_t>(byte & ~mask);
-        }
-    }
-}
-
-[[nodiscard]] std::uint8_t read_bits(
-    const std::uint8_t* input, std::size_t bit_offset, std::uint8_t bits
-) {
-    std::uint8_t value = 0;
-    for (std::uint8_t bit = 0; bit < bits; ++bit) {
-        const std::size_t absolute = bit_offset + bit;
-        value |= static_cast<std::uint8_t>(((input[absolute >> 3U] >> (absolute & 7U)) & 1U) << bit);
-    }
-    return value;
-}
-
-template <typename T>
-void write_vector(std::ofstream& output, const std::vector<T>& values) {
-    const std::uint64_t count = values.size();
-    output.write(reinterpret_cast<const char*>(&count), sizeof(count));
-    if (!values.empty()) {
-        output.write(reinterpret_cast<const char*>(values.data()), static_cast<std::streamsize>(sizeof(T) * values.size()));
-    }
-}
-
-template <typename T>
-std::vector<T> read_vector(std::ifstream& input) {
-    std::uint64_t count = 0;
-    input.read(reinterpret_cast<char*>(&count), sizeof(count));
-    if (count > (std::numeric_limits<std::size_t>::max() / sizeof(T))) {
-        throw std::runtime_error("corrupt E8Q index vector size");
-    }
-    std::vector<T> values(static_cast<std::size_t>(count));
-    if (!values.empty()) {
-        input.read(reinterpret_cast<char*>(values.data()), static_cast<std::streamsize>(sizeof(T) * values.size()));
-    }
-    return values;
-}
-
-#if defined(E8Q_X86_SIMD)
-[[nodiscard]] bool has_avx2() {
-#if defined(__GNUC__) || defined(__clang__)
-    return __builtin_cpu_supports("avx2");
-#else
-    return false;
-#endif
-}
-
-[[nodiscard]] bool has_avx512_vbmi() {
-#if defined(__GNUC__) || defined(__clang__)
-    return __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512bw") &&
-           __builtin_cpu_supports("avx512vbmi");
-#else
-    return false;
-#endif
-}
-
-E8Q_TARGET_AVX2 void avx2_lookup_4bit(
-    const std::int8_t* table, const std::uint8_t* codes, std::int16_t* output
-) {
-    const __m128i small_lut = _mm_loadu_si128(reinterpret_cast<const __m128i*>(table));
-    const __m256i lut = _mm256_broadcastsi128_si256(small_lut);
-    const __m256i input = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(codes));
-    const __m256i looked_up = _mm256_shuffle_epi8(lut, input);
-    alignas(32) std::int8_t temporary[32];
-    _mm256_store_si256(reinterpret_cast<__m256i*>(temporary), looked_up);
-    for (std::size_t i = 0; i < 32; ++i) {
-        output[i] += temporary[i];
-    }
-}
-
-E8Q_TARGET_AVX512_VBMI void avx512_lookup_split64(
-    const std::int8_t* table0,
-    const std::int8_t* table1,
-    const std::uint8_t* codes,
-    std::int16_t* output
-) {
-    const __m512i code = _mm512_loadu_si512(reinterpret_cast<const __m512i*>(codes));
-    const __m512i mask03 = _mm512_set1_epi8(0x03);
-    const __m512i mask3f = _mm512_set1_epi8(0x3f);
-    const __m512i low = _mm512_and_si512(code, mask03);
-    const __m512i high = _mm512_and_si512(_mm512_srli_epi16(code, 2), mask3f);
-    const __m512i idx0 = _mm512_or_si512(_mm512_and_si512(high, _mm512_set1_epi8(0x3c)), low);
-    const __m512i idx1 = high;
-    const __m512i lut0 = _mm512_loadu_si512(reinterpret_cast<const __m512i*>(table0));
-    const __m512i lut1 = _mm512_loadu_si512(reinterpret_cast<const __m512i*>(table1));
-    const __m512i sum = _mm512_add_epi8(
-        _mm512_permutexvar_epi8(idx0, lut0), _mm512_permutexvar_epi8(idx1, lut1)
-    );
-    alignas(64) std::int8_t temporary[64];
-    _mm512_store_si512(reinterpret_cast<__m512i*>(temporary), sum);
-    for (std::size_t i = 0; i < 64; ++i) {
-        output[i] += temporary[i];
-    }
-}
-#endif
 
 }  // namespace
 
@@ -374,7 +127,7 @@ struct IVFIndex::Impl {
 
     void initialise_codebook() {
         if (basic_8bit()) {
-            roots = make_basic_roots(basic_b_map);
+            roots = make_e8_240_roots(basic_b_map);
         } else {
             roots = make_cfs_roots(config.bits_per_8d);
         }
@@ -667,7 +420,7 @@ struct IVFIndex::Impl {
             for (; lane + 32U <= count; lane += 32U) {
                 alignas(32) std::uint8_t code_lanes[32];
                 for (std::size_t i = 0; i < 32U; ++i) code_lanes[i] = code(start + lane + i, block);
-#if defined(E8Q_X86_SIMD)
+#if defined(E8Q_HAS_TARGETED_X86_SIMD)
                 if (has_avx2()) {
                     avx2_lookup_4bit(table.nibble.data() + block * 16U, code_lanes, accum.data() + lane);
                     continue;
@@ -696,7 +449,7 @@ struct IVFIndex::Impl {
             for (; lane + 64U <= count; lane += 64U) {
                 alignas(64) std::uint8_t code_lanes[64];
                 for (std::size_t i = 0; i < 64U; ++i) code_lanes[i] = code(start + lane + i, block);
-#if defined(E8Q_X86_SIMD)
+#if defined(E8Q_HAS_TARGETED_X86_SIMD)
                 if (has_avx512_vbmi()) {
                     avx512_lookup_split64(
                         table.split0.data() + block * 64U,
@@ -899,6 +652,18 @@ void IVFIndex::build(
             rotated.data(), index.rotated_centroids.data() + static_cast<std::size_t>(cluster) * index.padded_dim, target
         );
     }
+}
+
+void IVFIndex::build(
+    const float* base_vectors,
+    std::size_t vector_count,
+    std::size_t num_threads,
+    std::size_t kmeans_iterations
+) {
+    const auto trained = detail::train_ivf_l2(
+        impl_->config, base_vectors, vector_count, num_threads, kmeans_iterations
+    );
+    build(base_vectors, vector_count, trained.centroids.data(), trained.assignments.data(), num_threads);
 }
 
 void IVFIndex::save(const std::string& path) const {

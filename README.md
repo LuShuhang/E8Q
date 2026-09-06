@@ -23,9 +23,10 @@ cmake --build build -j
 ./build/e8q_basic_search
 ```
 
-The only input required for `build` is row-major base vectors, pre-trained IVF
-centroids, and one IVF assignment per vector. E8Q intentionally does not train
-IVF centroids itself.
+For standalone use, `build(base, nb, num_threads)` deterministically trains an
+IVF-L2 coarse quantizer and assigns the base vectors. For pipelines that already
+train IVF centroids, the second `build` overload accepts row-major centroids and
+one assignment per vector, avoiding duplicated coarse training.
 
 ## Minimal API
 
@@ -39,7 +40,7 @@ config.bits_per_8d = 8;  // default: 1 bit/dim
 config.fastscan = false;
 
 e8q::IVFIndex index(config);
-index.build(base, nb, centroids, assignments, 32);
+index.build(base, nb, 32);  // self-contained IVF training + E8Q encoding
 index.save("e8q.index");
 
 // 8-bit E8Q uses lower bounds and exact L2 from the external base array.

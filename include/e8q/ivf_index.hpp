@@ -45,6 +45,16 @@ public:
         std::size_t num_threads = 0
     );
 
+    /// Train a deterministic IVF-L2 coarse quantizer and build the index.
+    /// This self-contained path is intended for direct use and small-to-medium
+    /// datasets. For externally trained IVF centroids, use the overload above.
+    void build(
+        const float* base_vectors,
+        std::size_t num_vectors,
+        std::size_t num_threads = 0,
+        std::size_t kmeans_iterations = 20
+    );
+
     void save(const std::string& path) const;
     static IVFIndex load(const std::string& path);
 
