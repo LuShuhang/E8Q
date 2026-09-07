@@ -3,6 +3,9 @@
 E8Q is a training-free 8D lattice quantizer for IVF-L2 vector search. It
 provides basic, FastScan, and low-bit variants through one compact C++17 API:
 
+The algorithm and estimator are described in the
+[E8Q technical report](E8Q%20technical%20report.pdf).
+
 | `bits_per_8d` | `fastscan` | Quantizer and search path |
 | --- | --- | --- |
 | `8` (default) | `false` | Original E8Q-240 with lower-bound exact-L2 refinement |
