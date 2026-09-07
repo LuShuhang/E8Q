@@ -1,11 +1,6 @@
-// Copyright 2026 Lu Shuhang
-// SPDX-License-Identifier: Apache-2.0
-//
-// E8-240 roots, CFS-256 roots, and symmetry-preserving low-bit subsets.
-
 #pragma once
 
-#include "../core/math.hpp"
+#include "internal.hpp"
 
 #include <array>
 #include <cstddef>
@@ -34,6 +29,14 @@ constexpr std::uint8_t kCfsSupports[16][4] = {
     {0, 1, 5, 6}, {2, 3, 4, 7}, {0, 2, 3, 5}, {1, 4, 6, 7},
     {0, 2, 6, 7}, {1, 3, 4, 5}, {0, 3, 4, 6}, {1, 2, 5, 7},
     {0, 4, 5, 7}, {1, 2, 3, 6}, {0, 1, 2, 3}, {4, 5, 6, 7},
+};
+
+// CA256 uses a support ordering tailored to its Split64 tables.
+constexpr std::uint8_t kCa256Supports[16][4] = {
+    {0, 2, 4, 6}, {1, 3, 5, 7}, {0, 1, 4, 5}, {2, 3, 6, 7},
+    {0, 3, 4, 7}, {1, 2, 5, 6}, {0, 1, 2, 3}, {4, 5, 6, 7},
+    {0, 2, 5, 7}, {1, 3, 4, 6}, {0, 1, 6, 7}, {2, 3, 4, 5},
+    {0, 3, 5, 6}, {1, 2, 4, 7}, {0, 1, 2, 4}, {3, 5, 6, 7},
 };
 
 inline Root cfs_root(std::uint8_t support, std::uint8_t signs) {
@@ -96,6 +99,23 @@ inline std::vector<Root> make_cfs_roots(std::uint8_t bits_per_8d) {
             for (std::uint8_t signs = 0; signs < 16; ++signs) {
                 if ((popcount4(signs) & 1U) == parity) roots.push_back(cfs_root(support, signs));
             }
+        }
+    }
+    return roots;
+}
+
+inline std::vector<Root> make_ca256_roots() {
+    std::vector<Root> roots(256);
+    for (std::uint8_t support = 0; support < 16; ++support) {
+        for (std::uint8_t signs = 0; signs < 16; ++signs) {
+            Root root;
+            root.support = support;
+            root.signs = signs;
+            for (std::size_t t = 0; t < 4; ++t) {
+                root.value[kCa256Supports[support][t]] =
+                    ((signs >> t) & 1U) != 0U ? kInvSqrt2 : -kInvSqrt2;
+            }
+            roots[(support << 4U) | signs] = root;
         }
     }
     return roots;

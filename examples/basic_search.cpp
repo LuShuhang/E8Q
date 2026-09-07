@@ -5,7 +5,6 @@
 #include <vector>
 
 int main() {
-    // This standalone example trains the IVF coarse quantizer internally.
     constexpr std::size_t kDimension = 8;
     constexpr std::size_t kVectors = 4;
     constexpr std::size_t kClusters = 1;
@@ -24,6 +23,6 @@ int main() {
 
     std::uint32_t ids[2];
     float distances[2];
-    index.search(query, base.data(), 2, 1, ids, distances);
+    index.search(query, 2, 1, ids, distances);
     std::cout << "nearest id: " << ids[0] << ", squared L2: " << distances[0] << '\n';
 }

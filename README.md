@@ -1,8 +1,7 @@
 # E8Q
 
 E8Q is a training-free 8D lattice quantizer for IVF-L2 vector search. It
-implements the E8Q technical report's three variants through one compact C++17
-API:
+provides basic, FastScan, and low-bit variants through one compact C++17 API:
 
 | `bits_per_8d` | `fastscan` | Quantizer and search path |
 | --- | --- | --- |
@@ -43,19 +42,12 @@ e8q::IVFIndex index(config);
 index.build(base, nb, 32);  // self-contained IVF training + E8Q encoding
 index.save("e8q.index");
 
-// 8-bit E8Q uses lower bounds and exact L2 from the external base array.
-index.search(query, base, k, nprobe, ids, distances);
+// 8-bit E8Q uses lower bounds and exact L2 from its reordered raw layout.
+index.search(query, k, nprobe, ids, distances);
 
 // Low-bit E8Q (4--7 bits/8D) performs estimate-only ranking.
 // index.search(query, k, nprobe, ids, distances);
 ```
 
-The index file stores IDs, IVF metadata, compressed codes, rotation state, and
-estimator factors. It never stores raw vectors. The technical report is kept in
-this repository as [E8Q technical report.pdf](E8Q%20technical%20report.pdf).
-
-## License and Attribution
-
-E8Q is Apache-2.0 licensed. Its IVF/FastScan engineering structure was
-developed with reference to the original 1-bit RaBitQ SIGMOD 2024 code release.
-See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+For 8-bit E8Q, the index stores raw vectors in IVF-list order so exact-L2
+refinement reads contiguous memory within each scanned list.
