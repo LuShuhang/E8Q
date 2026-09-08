@@ -15,7 +15,7 @@ int main() {
     };
     const float query[kDimension] = {1, 0, 0, 0, 0, 0, 0, 0};
 
-    // The default is 8 bits/8D, equal to 1 bit/dim.
+    // The default is the 8 bits/8D CA256 FastScan path, equal to 1 bit/dim.
     e8q::IVFIndex index({kDimension, kClusters});
     index.build(base.data(), kVectors, 1);
 

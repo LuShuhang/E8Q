@@ -8,11 +8,12 @@
 namespace e8q {
 
 // bits_per_8d is the number of bits assigned to one 8D block, not bits/dim.
+// The defaults select the 8-bit CA256 FastScan path.
 struct IndexConfig {
     std::size_t dimension = 0;
     std::size_t num_clusters = 0;
     std::uint8_t bits_per_8d = 8;
-    bool fastscan = false;
+    bool fastscan = true;
 };
 
 class IVFIndex {

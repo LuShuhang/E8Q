@@ -46,10 +46,11 @@ budget is configured in bits per 8D block:
 
 | `bits_per_8d` | `fastscan` | Search mode |
 | --- | --- | --- |
-| `8` (default) | `false` | E8Q-240 with exact-distance refinement |
-| `8` | `true` | CA256 FastScan with exact-distance refinement |
+| `8` | `false` | E8Q-240 with exact-distance refinement |
+| `8` (default) | `true` | CA256 FastScan with exact-distance refinement |
 | `4` | `false` | 4-bit low-bit E8Q |
 | `4` | `true` | 4-bit low-bit E8Q with FastScan |
 | `5`, `6`, `7` | `false` | Low-bit E8Q with packed LUT scan |
 
-The default `8 bits/8D` configuration is equivalent to `1 bit/dim`.
+The default configuration uses CA256 FastScan with `8 bits/8D`, equivalent to
+`1 bit/dim`. Set `fastscan=false` explicitly to use the E8Q-240 path.
