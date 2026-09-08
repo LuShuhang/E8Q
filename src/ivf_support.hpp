@@ -30,7 +30,8 @@ inline std::vector<float> make_fht_kac_signs(std::size_t padded_dimension) {
     std::vector<float> signs(kFhtKacRounds * padded_dimension);
     std::mt19937 generator(0xE8240U);
     std::uniform_int_distribution<int> bit(0, 1);
-    for (float& sign : signs) sign = bit(generator) == 0 ? -1.0F : 1.0F;
+    for (float& sign : signs)
+        sign = bit(generator) == 0 ? -1.0F : 1.0F;
     return signs;
 }
 
@@ -48,7 +49,9 @@ inline void fht_scalar(float* values, std::size_t dimension) {
 }
 
 #if defined(E8Q_HAS_TARGETED_X86_ROTATION)
-inline bool has_avx2_rotation() { return __builtin_cpu_supports("avx2"); }
+inline bool has_avx2_rotation() {
+    return __builtin_cpu_supports("avx2");
+}
 
 __attribute__((target("avx2"))) inline void fht_avx2(float* values, std::size_t dimension) {
     for (std::size_t width = 1U; width < dimension; width <<= 1U) {
@@ -76,17 +79,16 @@ __attribute__((target("avx2"))) inline void fht_avx2(float* values, std::size_t 
 
 #endif
 
-inline void fht_kac_rotate(
-    const float* input, std::size_t dimension, std::size_t padded_dimension,
-    const std::vector<float>& signs, float* output
-) {
+inline void fht_kac_rotate(const float* input, std::size_t dimension, std::size_t padded_dimension,
+                           const std::vector<float>& signs, float* output) {
     for (std::size_t i = 0; i < padded_dimension; ++i) {
         output[i] = i < dimension ? input[i] : 0.0F;
     }
     const float inverse_norm = 1.0F / std::sqrt(static_cast<float>(padded_dimension));
     for (std::size_t round = 0; round < kFhtKacRounds; ++round) {
         const float* round_signs = signs.data() + round * padded_dimension;
-        for (std::size_t i = 0; i < padded_dimension; ++i) output[i] *= round_signs[i];
+        for (std::size_t i = 0; i < padded_dimension; ++i)
+            output[i] *= round_signs[i];
 #if defined(E8Q_HAS_TARGETED_X86_ROTATION)
         if (has_avx2_rotation()) {
             fht_avx2(output, padded_dimension);
@@ -96,7 +98,8 @@ inline void fht_kac_rotate(
 #else
         fht_scalar(output, padded_dimension);
 #endif
-        for (std::size_t i = 0; i < padded_dimension; ++i) output[i] *= inverse_norm;
+        for (std::size_t i = 0; i < padded_dimension; ++i)
+            output[i] *= inverse_norm;
     }
 }
 
@@ -110,21 +113,18 @@ struct TrainedIVF {
 };
 
 // Deterministic sampled k-means used by the self-contained build overload.
-inline TrainedIVF train_ivf_l2(
-    const IndexConfig& config,
-    const float* base_vectors,
-    std::size_t vector_count,
-    std::size_t num_threads,
-    std::size_t kmeans_iterations
-) {
-    if (base_vectors == nullptr || vector_count < config.num_clusters ||
-        kmeans_iterations == 0U) {
+inline TrainedIVF train_ivf_l2(const IndexConfig& config, const float* base_vectors,
+                               std::size_t vector_count, std::size_t num_threads,
+                               std::size_t kmeans_iterations) {
+#ifndef _OPENMP
+    (void)num_threads;
+#endif
+    if (base_vectors == nullptr || vector_count < config.num_clusters || kmeans_iterations == 0U) {
         throw std::invalid_argument("invalid standalone IVF training input");
     }
-    const std::size_t train_count = std::min(
-        vector_count,
-        std::max<std::size_t>(config.num_clusters, std::min<std::size_t>(200000U, vector_count))
-    );
+    const std::size_t train_count =
+        std::min(vector_count, std::max<std::size_t>(config.num_clusters,
+                                                     std::min<std::size_t>(200000U, vector_count)));
     std::vector<std::size_t> training_ids(train_count);
     for (std::size_t i = 0; i < train_count; ++i) {
         training_ids[i] = i * vector_count / train_count;
@@ -134,11 +134,8 @@ inline TrainedIVF train_ivf_l2(
     result.centroids.resize(config.num_clusters * config.dimension);
     for (std::size_t cluster = 0; cluster < config.num_clusters; ++cluster) {
         const std::size_t seed = training_ids[cluster * train_count / config.num_clusters];
-        std::copy_n(
-            base_vectors + seed * config.dimension,
-            config.dimension,
-            result.centroids.data() + cluster * config.dimension
-        );
+        std::copy_n(base_vectors + seed * config.dimension, config.dimension,
+                    result.centroids.data() + cluster * config.dimension);
     }
 
     std::vector<std::uint32_t> training_assignment(train_count);
@@ -147,19 +144,15 @@ inline TrainedIVF train_ivf_l2(
         if (num_threads > 0U) omp_set_num_threads(static_cast<int>(num_threads));
 #pragma omp parallel for
 #endif
-        for (std::int64_t position = 0;
-             position < static_cast<std::int64_t>(train_count);
+        for (std::int64_t position = 0; position < static_cast<std::int64_t>(train_count);
              ++position) {
-            const float* vector = base_vectors +
-                training_ids[static_cast<std::size_t>(position)] * config.dimension;
+            const float* vector =
+                base_vectors + training_ids[static_cast<std::size_t>(position)] * config.dimension;
             float best_distance = std::numeric_limits<float>::infinity();
             std::uint32_t best_cluster = 0U;
             for (std::size_t cluster = 0; cluster < config.num_clusters; ++cluster) {
                 const float distance = l2_sqr(
-                    vector,
-                    result.centroids.data() + cluster * config.dimension,
-                    config.dimension
-                );
+                    vector, result.centroids.data() + cluster * config.dimension, config.dimension);
                 if (distance < best_distance) {
                     best_distance = distance;
                     best_cluster = static_cast<std::uint32_t>(cluster);
@@ -175,7 +168,8 @@ inline TrainedIVF train_ivf_l2(
             const float* vector = base_vectors + training_ids[position] * config.dimension;
             ++counts[cluster];
             float* sum = sums.data() + cluster * config.dimension;
-            for (std::size_t dim = 0; dim < config.dimension; ++dim) sum[dim] += vector[dim];
+            for (std::size_t dim = 0; dim < config.dimension; ++dim)
+                sum[dim] += vector[dim];
         }
         for (std::size_t cluster = 0; cluster < config.num_clusters; ++cluster) {
             if (counts[cluster] == 0U) continue;
@@ -193,19 +187,14 @@ inline TrainedIVF train_ivf_l2(
     if (num_threads > 0U) omp_set_num_threads(static_cast<int>(num_threads));
 #pragma omp parallel for
 #endif
-    for (std::int64_t position = 0;
-         position < static_cast<std::int64_t>(vector_count);
+    for (std::int64_t position = 0; position < static_cast<std::int64_t>(vector_count);
          ++position) {
-        const float* vector =
-            base_vectors + static_cast<std::size_t>(position) * config.dimension;
+        const float* vector = base_vectors + static_cast<std::size_t>(position) * config.dimension;
         float best_distance = std::numeric_limits<float>::infinity();
         std::uint32_t best_cluster = 0U;
         for (std::size_t cluster = 0; cluster < config.num_clusters; ++cluster) {
             const float distance = l2_sqr(
-                vector,
-                result.centroids.data() + cluster * config.dimension,
-                config.dimension
-            );
+                vector, result.centroids.data() + cluster * config.dimension, config.dimension);
             if (distance < best_distance) {
                 best_distance = distance;
                 best_cluster = static_cast<std::uint32_t>(cluster);

@@ -16,7 +16,12 @@ namespace e8q::detail {
 
 inline std::size_t round_up_power_of_two(std::size_t value) {
     std::size_t result = 8U;
-    while (result < value) result <<= 1U;
+    while (result < value) {
+        if (result > std::numeric_limits<std::size_t>::max() / 2U) {
+            throw std::invalid_argument("E8Q dimension is too large");
+        }
+        result <<= 1U;
+    }
     return result;
 }
 
@@ -41,7 +46,8 @@ inline std::size_t popcount8(std::uint8_t value) {
 
 inline float dot(const float* lhs, const float* rhs, std::size_t dimension) {
     float result = 0.0F;
-    for (std::size_t i = 0; i < dimension; ++i) result += lhs[i] * rhs[i];
+    for (std::size_t i = 0; i < dimension; ++i)
+        result += lhs[i] * rhs[i];
     return result;
 }
 
@@ -53,9 +59,8 @@ inline float norm_sqr(const float* vector, std::size_t dimension) {
     return dot(vector, vector, dimension);
 }
 
-inline void write_bits(
-    std::uint8_t* output, std::size_t bit_offset, std::uint8_t bits, std::uint8_t value
-) {
+inline void write_bits(std::uint8_t* output, std::size_t bit_offset, std::uint8_t bits,
+                       std::uint8_t value) {
     for (std::uint8_t bit = 0; bit < bits; ++bit) {
         const std::size_t absolute = bit_offset + bit;
         const std::uint8_t mask = static_cast<std::uint8_t>(1U << (absolute & 7U));
@@ -68,15 +73,13 @@ inline void write_bits(
     }
 }
 
-inline std::uint8_t read_bits(
-    const std::uint8_t* input, std::size_t bit_offset, std::uint8_t bits
-) {
+inline std::uint8_t read_bits(const std::uint8_t* input, std::size_t bit_offset,
+                              std::uint8_t bits) {
     std::uint8_t value = 0U;
     for (std::uint8_t bit = 0; bit < bits; ++bit) {
         const std::size_t absolute = bit_offset + bit;
-        value |= static_cast<std::uint8_t>(
-            ((input[absolute >> 3U] >> (absolute & 7U)) & 1U) << bit
-        );
+        value |=
+            static_cast<std::uint8_t>(((input[absolute >> 3U] >> (absolute & 7U)) & 1U) << bit);
     }
     return value;
 }
@@ -117,7 +120,7 @@ private:
     std::size_t capacity_;
 };
 
-constexpr std::uint32_t kDiskVersion = 6U;
+constexpr std::uint32_t kDiskVersion = 8U;
 constexpr char kDiskMagic[8] = {'E', '8', 'Q', 'I', 'V', 'F', '\0', '\0'};
 
 struct DiskHeader {
@@ -138,15 +141,12 @@ inline void write_vector(std::ofstream& output, const std::vector<T>& values) {
     const std::uint64_t count = values.size();
     output.write(reinterpret_cast<const char*>(&count), sizeof(count));
     if (!values.empty()) {
-        output.write(
-            reinterpret_cast<const char*>(values.data()),
-            static_cast<std::streamsize>(sizeof(T) * values.size())
-        );
+        output.write(reinterpret_cast<const char*>(values.data()),
+                     static_cast<std::streamsize>(sizeof(T) * values.size()));
     }
 }
 
-template <typename T>
-inline std::vector<T> read_vector(std::ifstream& input) {
+template <typename T> inline std::vector<T> read_vector(std::ifstream& input) {
     std::uint64_t count = 0U;
     input.read(reinterpret_cast<char*>(&count), sizeof(count));
     if (count > std::numeric_limits<std::size_t>::max() / sizeof(T)) {
@@ -154,10 +154,8 @@ inline std::vector<T> read_vector(std::ifstream& input) {
     }
     std::vector<T> values(static_cast<std::size_t>(count));
     if (!values.empty()) {
-        input.read(
-            reinterpret_cast<char*>(values.data()),
-            static_cast<std::streamsize>(sizeof(T) * values.size())
-        );
+        input.read(reinterpret_cast<char*>(values.data()),
+                   static_cast<std::streamsize>(sizeof(T) * values.size()));
     }
     return values;
 }

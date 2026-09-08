@@ -10,10 +10,8 @@ int main() {
     constexpr std::size_t kClusters = 1;
 
     const std::vector<float> base = {
-        1, 0, 0, 0, 0, 0, 0, 0,
-        0, 1, 0, 0, 0, 0, 0, 0,
-        0, 0, 1, 0, 0, 0, 0, 0,
-        0, 0, 0, 1, 0, 0, 0, 0,
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+        0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0,
     };
     const float query[kDimension] = {1, 0, 0, 0, 0, 0, 0, 0};
 

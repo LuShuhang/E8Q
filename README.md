@@ -1,56 +1,55 @@
 # E8Q
 
-E8Q is a training-free 8D lattice quantizer for IVF-L2 vector search. It
-provides basic, FastScan, and low-bit variants through one compact C++17 API:
+E8Q is an 8-dimensional lattice quantizer for IVF-L2 vector search. The
+algorithm is described in the [E8Q technical report](E8Q%20technical%20report.pdf).
 
-The algorithm and estimator are described in the
-[E8Q technical report](E8Q%20technical%20report.pdf).
+## 1. Environment Requirements
 
-| `bits_per_8d` | `fastscan` | Quantizer and search path |
-| --- | --- | --- |
-| `8` (default) | `false` | Original E8Q-240 with lower-bound exact-L2 refinement |
-| `8` | `true` | CFS-256 Split64 FastScan with scalar fallback |
-| `4` | `false` | 16-code symmetry-preserving CFS codebook |
-| `4` | `true` | PQ-style 4-bit SIMD LUT scan with scalar fallback |
-| `5`, `6`, `7` | `false` | Symmetry-preserving CFS subsets with fused pair LUTs |
+- Compiler
+  - GCC >= 9 or Clang >= 10
+- Build System
+  - CMake >= 3.16
+- Optional
+  - OpenMP for parallel index construction
+  - AVX2 or AVX-512 VBMI for accelerated search
 
-`bits_per_8d` always means the number of bits used by one 8D block. The
-default `8 bits/8D` is exactly `1 bit/dim`; `4 bits/8D` is `0.5 bit/dim`.
+---
 
-## Build
+## 2. Clone & Configure
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j
-./build/e8q_basic_search
+git clone git@github.com:LuShuhang/E8Q.git
+cd E8Q
 ```
 
-For standalone use, `build(base, nb, num_threads)` deterministically trains an
-IVF-L2 coarse quantizer and assigns the base vectors. For pipelines that already
-train IVF centroids, the second `build` overload accepts row-major centroids and
-one assignment per vector, avoiding duplicated coarse training.
+---
 
-## Minimal API
+## 3. Build
 
-```cpp
-#include <e8q/ivf_index.hpp>
-
-e8q::IndexConfig config;
-config.dimension = dim;
-config.num_clusters = nlist;
-config.bits_per_8d = 8;  // default: 1 bit/dim
-config.fastscan = false;
-
-e8q::IVFIndex index(config);
-index.build(base, nb, 32);  // self-contained IVF training + E8Q encoding
-index.save("e8q.index");
-
-// 8-bit E8Q uses lower bounds and exact L2 from its reordered raw layout.
-index.search(query, k, nprobe, ids, distances);
-
-// Low-bit E8Q (4--7 bits/8D) performs estimate-only ranking.
-// index.search(query, k, nprobe, ids, distances);
+```bash
+cmake -S . -B release -DCMAKE_BUILD_TYPE=Release
+cmake --build release -j
 ```
 
-For 8-bit E8Q, the index stores raw vectors in IVF-list order so exact-L2
-refinement reads contiguous memory within each scanned list.
+---
+
+## 4. Run
+
+Run the minimal build-and-search example:
+
+```bash
+./release/e8q_basic_search
+```
+
+The public API is declared in `include/e8q/ivf_index.hpp`. Its quantization
+budget is configured in bits per 8D block:
+
+| `bits_per_8d` | `fastscan` | Search mode |
+| --- | --- | --- |
+| `8` (default) | `false` | E8Q-240 with exact-distance refinement |
+| `8` | `true` | CA256 FastScan with exact-distance refinement |
+| `4` | `false` | 4-bit low-bit E8Q |
+| `4` | `true` | 4-bit low-bit E8Q with FastScan |
+| `5`, `6`, `7` | `false` | Low-bit E8Q with packed LUT scan |
+
+The default `8 bits/8D` configuration is equivalent to `1 bit/dim`.
