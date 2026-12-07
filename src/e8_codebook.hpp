@@ -16,13 +16,6 @@ struct Root {
     std::array<float, kBlockDim> value{};
 };
 
-inline std::size_t pair_id(std::size_t first, std::size_t second) {
-    std::size_t out = 0;
-    for (std::size_t i = 0; i < first; ++i)
-        out += kBlockDim - i - 1U;
-    return out + second - first - 1U;
-}
-
 // Consecutive supports form complementary pairs. This lets CA256 evaluate
 // both supports from one four-coordinate sum and the block L1 norm.
 constexpr std::uint8_t kCfsSupports[16][4] = {
@@ -31,40 +24,22 @@ constexpr std::uint8_t kCfsSupports[16][4] = {
     {0, 3, 5, 6}, {1, 2, 4, 7}, {0, 1, 2, 4}, {3, 5, 6, 7},
 };
 
+inline std::size_t popcount4(std::uint8_t value) {
+    value &= 0x0FU;
+    std::size_t result = 0U;
+    while (value != 0U) {
+        value &= static_cast<std::uint8_t>(value - 1U);
+        ++result;
+    }
+    return result;
+}
+
 inline Root cfs_root(std::uint8_t support, std::uint8_t signs) {
     Root root;
     for (std::size_t t = 0; t < 4; ++t) {
         root.value[kCfsSupports[support][t]] = ((signs >> t) & 1U) != 0U ? -kInvSqrt2 : kInvSqrt2;
     }
     return root;
-}
-
-inline std::vector<Root> make_e8_240_roots(std::array<std::uint8_t, 256>& b_map) {
-    std::vector<Root> roots(240);
-    b_map.fill(0xffU);
-    for (std::size_t first = 0; first < kBlockDim; ++first) {
-        for (std::size_t second = first + 1; second < kBlockDim; ++second) {
-            for (std::uint8_t positive_first = 0; positive_first < 2; ++positive_first) {
-                for (std::uint8_t positive_second = 0; positive_second < 2; ++positive_second) {
-                    const std::uint8_t signs = static_cast<std::uint8_t>(
-                        (positive_first != 0U ? 2U : 0U) | (positive_second != 0U ? 1U : 0U));
-                    Root& root = roots[pair_id(first, second) * 4U + signs];
-                    root.value[first] = positive_first != 0U ? 1.0F : -1.0F;
-                    root.value[second] = positive_second != 0U ? 1.0F : -1.0F;
-                }
-            }
-        }
-    }
-    std::size_t id = 112;
-    for (std::uint16_t mask = 0; mask < 256; ++mask) {
-        const auto signs = static_cast<std::uint8_t>(mask);
-        if ((popcount8(signs) & 1U) != 0U) continue;
-        for (std::size_t dim = 0; dim < kBlockDim; ++dim) {
-            roots[id].value[dim] = ((signs >> dim) & 1U) != 0U ? -0.5F : 0.5F;
-        }
-        b_map[signs] = static_cast<std::uint8_t>(id++);
-    }
-    return roots;
 }
 
 inline std::vector<Root> make_cfs_roots(std::uint8_t bits_per_8d) {

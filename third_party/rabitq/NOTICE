@@ -1,0 +1,17 @@
+RaBitQ-Library
+https://github.com/VectorDB-NTU/RaBitQ-Library
+
+The native FHT/Kac preprocessing in src/rabitq_fht.cpp incorporates the
+Rotator interface, flip_sign, and FhtKacRotator implementation from
+include/rabitqlib/utils/rotator.hpp in the pinned E8Quantizer integration.
+The original rotation, sign-flip, Kac-walk and helper-selection bodies are
+preserved. E8Q changes the surrounding namespace, includes and state ownership,
+adds a shared preprocessing interface, and supplies a portable fallback for
+dimensions or architectures outside that implementation's supported range.
+This code is shared preprocessing and is not an E8-specific optimization.
+
+RaBitQ-Library is distributed under Apache License 2.0; see LICENSE.
+Its FFHT dependency has its own MIT license in ../ffht/LICENSE.
+
+The sorted result buffer and IVF flat/HNSW routing are adapted from the
+E8Quantizer integration of the RaBitQ-Library IVF implementation.

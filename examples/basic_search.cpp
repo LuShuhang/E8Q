@@ -15,8 +15,8 @@ int main() {
     };
     const float query[kDimension] = {1, 0, 0, 0, 0, 0, 0, 0};
 
-    // The default is the 8 bits/8D CA256 FastScan path, equal to 1 bit/dim.
-    e8q::IVFIndex index({kDimension, kClusters});
+    // Select 16, 32, or 64 entries per split lookup table.
+    e8q::IVFIndex index(e8q::IndexConfig{kDimension, kClusters, 32});
     index.build(base.data(), kVectors, 1);
 
     std::uint32_t ids[2];
