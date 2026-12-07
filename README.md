@@ -1,8 +1,8 @@
 # E8Q 1.0.0
 
-E8Q is a low-bit directional quantizer for vector search. Its training-free codebook is derived from the roots of the E₈ lattice. At one bit per dimension, it quantizes eight-dimensional subvectors with near-optimal expected quantization similarity. For this one-bit quantizer, the paper derives an unbiased distance estimator and a tight error bound.
+E8Q is a native low-bit directional quantizer for vector search. Its training-free codebook is derived from the roots of the E₈ lattice. It quantizes eight-dimensional subvectors with near-optimal expected quantization similarity, featuring a tight lowerbound.
 
-This library implements E8Q-FS, the FastScan variant that uses lookup tables in SIMD registers, and sub-bit quantization down to 0.5 bits per dimension through block-wise codeword selection. [arXiv paper](https://arxiv.org/abs/2612.06162) · [Technical Report (PDF)](https://github.com/LuShuhang/E8Q/blob/main/E8Q-technical-report.pdf)
+[arXiv paper](https://arxiv.org/abs/2612.06162) · [Technical Report (PDF)](https://github.com/LuShuhang/E8Q/blob/main/E8Q-technical-report.pdf)
 
 ## 1. Environment Requirements
 
